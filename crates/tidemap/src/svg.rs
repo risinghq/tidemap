@@ -59,7 +59,7 @@ impl Svg {
     ) -> Result<(), Error> {
         self.push(&text(at, content, font, anchor, angle)?);
         let size = font.size_pt * MM_PER_PT;
-        let long = content.chars().count() as f64 * size * if font.bold { 0.68 } else { 0.62 };
+        let long = text_length(content, font);
         let start = match anchor {
             Anchor::Start => 0.0,
             Anchor::Middle => -long / 2.0,
@@ -194,6 +194,13 @@ pub fn stroke(pen: &Pen) -> Result<String, Error> {
             .expect("writing to a String cannot fail");
     }
     Ok(out)
+}
+
+/// The estimated length of a line of text in mm; no font metrics are read, so
+/// it is an average glyph width times the character count.
+pub fn text_length(content: &str, font: &Font) -> f64 {
+    let size = font.size_pt * MM_PER_PT;
+    content.chars().count() as f64 * size * if font.bold { 0.68 } else { 0.62 }
 }
 
 /// A text element at a page point, its baseline moved so `anchor` is the
