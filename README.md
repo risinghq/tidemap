@@ -54,9 +54,13 @@ Pacific. Its grid is made up: a wave at a uniform 200 m/s from off Lima.
 - `projection`: `mercator`, `plate-carree`, or `azimuthal` (Lambert
   azimuthal equal-area) with a centre `lon` and `lat`.
 - `region`: `west`, `east`, `south` and `north` in degrees. `east` may pass
-  180, as in 120 to 300 for the whole Pacific.
+  180, as in 120 to 300 for the whole Pacific. An `azimuthal` map may leave
+  it out to show the whole hemisphere about its centre, inside a circle with
+  no edge ticks or labels.
 - `width_mm`: the width of the map area. The projection sets the height.
-- `layers`, drawn in order and clipped to the region:
+- `layers`, drawn in order. Grids, contours and coasts are cut at the map's
+  edge; a marker, beachball or text is drawn whole, labels too, when its
+  point is on the map, and the page grows to hold a label that passes it:
   - `grid`: a grid in colour. `ramp` is a built-in name (`height`,
     `arrival` or `ocean`) or a list of colours, spread over `range`.
     `below` and `above` choose `clamp` or `clear` for values outside it.

@@ -126,6 +126,22 @@ impl Side {
     }
 }
 
+/// Whether a point lies inside a closed ring on the longitude-latitude
+/// plane, by the even-odd rule.
+pub fn contains(ring: &[[f64; 2]], [lon, lat]: [f64; 2]) -> bool {
+    let mut inside = false;
+    for (k, &b) in ring.iter().enumerate() {
+        let a = ring[(k + ring.len() - 1) % ring.len()];
+        if (a[1] > lat) != (b[1] > lat) {
+            let cross = a[0] + (lat - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+            if lon < cross {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
 /// Extra points so no step is longer than `step` degrees in either axis.
 pub fn densify(points: &[[f64; 2]], step: f64) -> Vec<[f64; 2]> {
     let mut out = Vec::with_capacity(points.len());

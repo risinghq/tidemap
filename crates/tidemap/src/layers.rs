@@ -70,18 +70,18 @@ fn contours(svg: &mut Svg, map: &Map, layer: &ContourLayer, base: &Path) -> Resu
         * ((middle(map.region.west, map.region.east) - middle(h.west, h.east)) / 360.0).round();
     let mut lines = Vec::new();
     for line in contour::trace(&grid, &levels) {
-        let page: Vec<[f64; 2]> = line
+        let points: Vec<[f64; 2]> = line
             .points
             .iter()
-            .filter_map(|&[lon, lat]| map.page(lon + shift, lat))
+            .map(|&[lon, lat]| [lon + shift, lat])
             .collect();
-        if page.len() > 1 {
-            lines.push((line.level, page, line.points));
+        for page in map.lines(&points) {
+            lines.push((line.level, page));
         }
     }
     svg.push(&format!(
         r#"<path d="{}"{}/>"#,
-        svg::path(lines.iter().map(|(_, page, _)| page.as_slice()), false),
+        svg::path(lines.iter().map(|(_, page)| page.as_slice()), false),
         svg::stroke(&layer.pen)?
     ));
     let Some(style) = &layer.label else {
@@ -92,12 +92,11 @@ fn contours(svg: &mut Svg, map: &Map, layer: &ContourLayer, base: &Path) -> Resu
         bold: false,
         color: layer.pen.color.clone(),
     };
-    for (level, page, points) in &lines {
-        let Some((at, angle, k)) = midpoint(page) else {
+    for (level, page) in &lines {
+        let Some((at, angle)) = midpoint(page) else {
             continue;
         };
-        let [lon, lat] = points[k];
-        if map.into_region(lon + shift, lat).is_none() {
+        if map.unpage(at[0], at[1]).is_none() {
             continue;
         }
         let element = svg::text(
@@ -117,9 +116,8 @@ fn contours(svg: &mut Svg, map: &Map, layer: &ContourLayer, base: &Path) -> Resu
 }
 
 /// The middle of a long line by length, the direction of the line there in
-/// degrees counter-clockwise, turned to read left to right, and the index of
-/// the point before it.
-fn midpoint(page: &[[f64; 2]]) -> Option<([f64; 2], f64, usize)> {
+/// degrees counter-clockwise, turned to read left to right.
+fn midpoint(page: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
     let step = |k: usize| (page[k + 1][0] - page[k][0]).hypot(page[k + 1][1] - page[k][1]);
     let length: f64 = (0..page.len() - 1).map(step).sum();
     if length < LABELLED_MM {
@@ -138,7 +136,7 @@ fn midpoint(page: &[[f64; 2]]) -> Option<([f64; 2], f64, usize)> {
             } else if angle < -90.0 {
                 angle += 180.0;
             }
-            return Some((at, angle, k));
+            return Some((at, angle));
         }
         walked = next;
     }
@@ -165,16 +163,24 @@ fn coast(svg: &mut Svg, map: &Map, layer: &CoastLayer) -> Result<(), Error> {
             .map(|&[lon, lat]| [f64::from(lon) * coast::UNIT, f64::from(lat) * coast::UNIT])
             .collect()
     };
-    let project = |points: Vec<[f64; 2]>| -> Vec<[f64; 2]> {
-        let points = if map.projection.curves() {
+    let dense = |points: Vec<[f64; 2]>| -> Vec<[f64; 2]> {
+        if map.projection.curves() {
             clip::densify(&points, CURVE_STEP)
         } else {
             points
-        };
-        points
-            .iter()
-            .filter_map(|&[lon, lat]| map.page(lon, lat))
-            .collect()
+        }
+    };
+    // A region map cuts lines at its edges in longitude and latitude; a
+    // hemisphere takes them whole and cuts them at the horizon.
+    let pieces = |line: &[[f64; 2]]| -> Vec<Vec<[f64; 2]>> {
+        if map.hemisphere {
+            map.lines(&dense(line.to_vec()))
+        } else {
+            clipped(line, map.region)
+                .into_iter()
+                .flat_map(|piece| map.lines(&dense(piece)))
+                .collect()
+        }
     };
     if let Some(water) = &layer.water {
         svg.push(&format!(
@@ -187,12 +193,15 @@ fn coast(svg: &mut Svg, map: &Map, layer: &CoastLayer) -> Result<(), Error> {
     if let Some(land) = &layer.land {
         let mut areas = Vec::new();
         for ring in &rings {
+            if map.hemisphere {
+                areas.extend(map.area(&dense(ring.clone())));
+                continue;
+            }
             for shifted in shifts(ring, map.region) {
-                let inside = clip::polygon(&shifted, map.region);
+                let mut inside = clip::polygon(&shifted, map.region);
                 if inside.len() >= 3 {
-                    let mut inside = inside;
                     inside.push(inside[0]);
-                    areas.push(project(inside));
+                    areas.extend(map.area(&dense(inside)));
                 }
             }
         }
@@ -210,7 +219,7 @@ fn coast(svg: &mut Svg, map: &Map, layer: &CoastLayer) -> Result<(), Error> {
                 closed.push(closed[0]);
             }
             for piece in split_at_seams(&closed) {
-                shore.extend(clipped(&piece, map.region).into_iter().map(&project));
+                shore.extend(pieces(&piece));
             }
         }
         stroke_lines(svg, &shore, pen)?;
@@ -219,8 +228,7 @@ fn coast(svg: &mut Svg, map: &Map, layer: &CoastLayer) -> Result<(), Error> {
         let borders: Vec<Vec<[f64; 2]>> = data
             .borders
             .iter()
-            .flat_map(|part| clipped(&degrees(part), map.region))
-            .map(project)
+            .flat_map(|part| pieces(&degrees(part)))
             .collect();
         stroke_lines(svg, &borders, pen)?;
     }
@@ -344,13 +352,7 @@ fn label(
     font: &Font,
 ) -> Result<(), Error> {
     if let Some(text) = text {
-        svg.push(&svg::text(
-            [x + r + 0.8, y],
-            text,
-            font,
-            Anchor::Start,
-            0.0,
-        )?);
+        svg.label([x + r + 0.8, y], text, font, Anchor::Start, 0.0)?;
     }
     Ok(())
 }
@@ -415,20 +417,14 @@ fn ball(svg: &mut Svg, map: &Map, layer: &BeachballLayer) -> Result<(), Error> {
             centre[0],
             centre[1] - r - 0.6 - 0.35 * font.size_pt * MM_PER_PT,
         ];
-        svg.push(&svg::text(above, text, &font, Anchor::Middle, 0.0)?);
+        svg.label(above, text, &font, Anchor::Middle, 0.0)?;
     }
     Ok(())
 }
 
 fn text(svg: &mut Svg, map: &Map, layer: &TextLayer) -> Result<(), Error> {
     if let Some(at) = map.place(layer.lon, layer.lat) {
-        svg.push(&svg::text(
-            at,
-            &layer.text,
-            &layer.font,
-            layer.anchor,
-            layer.angle,
-        )?);
+        svg.label(at, &layer.text, &layer.font, layer.anchor, layer.angle)?;
     }
     Ok(())
 }
@@ -464,8 +460,7 @@ mod tests {
     #[test]
     fn a_long_line_is_labelled_at_its_middle_reading_left_to_right() {
         let leftward = [[40.0, 10.0], [20.0, 10.0], [0.0, 10.0]];
-        let (at, angle, k) = midpoint(&leftward).unwrap();
-        assert_eq!((at, angle, k), ([20.0, 10.0], 0.0, 0));
+        assert_eq!(midpoint(&leftward), Some(([20.0, 10.0], 0.0)));
         assert!(midpoint(&[[0.0, 0.0], [10.0, 0.0]]).is_none());
     }
 }
