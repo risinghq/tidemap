@@ -280,22 +280,19 @@ pub fn graticule(svg: &mut Svg, map: &Map, frame: &Frame) -> Result<(), Error> {
             .collect()
     };
     for lon in multiples([region.west, region.east], frame.annotate) {
-        lines.push(
-            along([region.south, region.north])
-                .into_iter()
-                .filter_map(|lat| map.page(lon, lat))
-                .collect(),
-        );
+        let line: Vec<[f64; 2]> = along([region.south, region.north])
+            .into_iter()
+            .map(|lat| [lon, lat])
+            .collect();
+        lines.extend(map.lines(&line));
     }
     for lat in multiples([region.south, region.north], frame.annotate) {
-        lines.push(
-            along([region.west, region.east])
-                .into_iter()
-                .filter_map(|lon| map.page(lon, lat))
-                .collect(),
-        );
+        let line: Vec<[f64; 2]> = along([region.west, region.east])
+            .into_iter()
+            .map(|lon| [lon, lat])
+            .collect();
+        lines.extend(map.lines(&line));
     }
-    let lines: Vec<Vec<[f64; 2]>> = lines;
     svg.push(&format!(
         r#"<path d="{}"{}/>"#,
         svg::path(lines.iter().map(Vec::as_slice), false),

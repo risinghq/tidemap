@@ -7,7 +7,11 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct Spec {
     pub projection: ProjectionSpec,
-    pub region: Region,
+    /// None shows the whole hemisphere about an azimuthal projection's
+    /// centre, inside a circle with no edge ticks or labels, as GMT draws
+    /// `-JA` over a longitude-latitude region.
+    #[serde(default)]
+    pub region: Option<Region>,
     /// Width of the map area, without the frame's labels.
     pub width_mm: f64,
     #[serde(default)]

@@ -20,7 +20,13 @@ pub struct Svg {
     defs: String,
     body: String,
     ids: usize,
+    /// The box that labels added by [`Svg::label`] cover, as left, top,
+    /// right and bottom.
+    ink: Option<[f64; 4]>,
 }
+
+/// White space kept past a label that grows the page.
+const INK_MARGIN: f64 = 1.0;
 
 impl Svg {
     /// A fresh id for a definition.
@@ -41,13 +47,66 @@ impl Svg {
         self.body.push('\n');
     }
 
-    /// The document, `width` by `height` mm.
+    /// Add a text element, as [`text`] writes it, and grow the page to hold
+    /// it.
+    pub fn label(
+        &mut self,
+        at: [f64; 2],
+        content: &str,
+        font: &Font,
+        anchor: Anchor,
+        angle: f64,
+    ) -> Result<(), Error> {
+        self.push(&text(at, content, font, anchor, angle)?);
+        let size = font.size_pt * MM_PER_PT;
+        let long = content.chars().count() as f64 * size * if font.bold { 0.68 } else { 0.62 };
+        let start = match anchor {
+            Anchor::Start => 0.0,
+            Anchor::Middle => -long / 2.0,
+            Anchor::End => -long,
+        };
+        // A turned label is held by the circle its unturned box turns in.
+        let reach = (start.abs().max((start + long).abs())).hypot(size / 2.0);
+        let ink = if angle == 0.0 {
+            [
+                at[0] + start,
+                at[1] - size / 2.0,
+                at[0] + start + long,
+                at[1] + size / 2.0,
+            ]
+        } else {
+            [at[0] - reach, at[1] - reach, at[0] + reach, at[1] + reach]
+        };
+        self.ink = Some(match self.ink {
+            Some(box_) => [
+                box_[0].min(ink[0]),
+                box_[1].min(ink[1]),
+                box_[2].max(ink[2]),
+                box_[3].max(ink[3]),
+            ],
+            None => ink,
+        });
+        Ok(())
+    }
+
+    /// The document, `width` by `height` mm, grown on any side where a label
+    /// passes it.
     pub fn finish(self, width: f64, height: f64) -> String {
-        let (w, h) = (num(width), num(height));
+        let [x0, y0, x1, y1] = match self.ink {
+            Some([a, b, c, d]) => [
+                (a - INK_MARGIN).min(0.0),
+                (b - INK_MARGIN).min(0.0),
+                (c + INK_MARGIN).max(width),
+                (d + INK_MARGIN).max(height),
+            ],
+            None => [0.0, 0.0, width, height],
+        };
+        let (w, h) = (num(x1 - x0), num(y1 - y0));
+        let (x, y) = (num(x0), num(y0));
         let mut out = String::new();
         writeln!(
             out,
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}mm" height="{h}mm" viewBox="0 0 {w} {h}" font-family="{FONT_FAMILY}">"#
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}mm" height="{h}mm" viewBox="{x} {y} {w} {h}" font-family="{FONT_FAMILY}">"#
         )
         .expect("writing to a String cannot fail");
         if !self.defs.is_empty() {
@@ -179,6 +238,26 @@ pub fn text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_past_the_edge_grows_the_page() {
+        let mut svg = Svg::default();
+        svg.label([95.0, 50.0], "MATA", &Font::default(), Anchor::Start, 0.0)
+            .unwrap();
+        let document = svg.finish(100.0, 100.0);
+        let viewbox = document.split(r#"viewBox=""#).nth(1).unwrap();
+        let [x, y, w, h]: [f64; 4] = viewbox
+            .split('"')
+            .next()
+            .unwrap()
+            .split(' ')
+            .map(|v| v.parse().unwrap())
+            .collect::<Vec<f64>>()
+            .try_into()
+            .unwrap();
+        assert_eq!([x, y, h], [0.0, 0.0, 100.0]);
+        assert!(x + w > 95.0 + 4.0 * 8.0 * MM_PER_PT * 0.5, "{w}");
+    }
 
     #[test]
     fn numbers_are_short() {

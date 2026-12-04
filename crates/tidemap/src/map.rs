@@ -1,5 +1,6 @@
 //! Projections and the placement of the projected region on the page.
 
+use crate::clip;
 use crate::spec::{ProjectionSpec, Region};
 
 /// A map projection of the unit sphere. Longitudes and latitudes are degrees.
@@ -106,7 +107,16 @@ impl Projection {
     pub fn curves(&self) -> bool {
         self.kind == Kind::Azimuthal
     }
+
+    /// Whether a hemisphere about the centre has a finite outline: only the
+    /// azimuthal projection has one.
+    pub fn is_azimuthal(&self) -> bool {
+        self.kind == Kind::Azimuthal
+    }
 }
+
+/// The projected radius of the horizon 90° from an azimuthal centre.
+const HORIZON: f64 = std::f64::consts::SQRT_2;
 
 /// The region projected onto the page. Page units are millimetres, y down.
 #[derive(Debug, Clone)]
@@ -124,6 +134,9 @@ pub struct Map {
     pub height: f64,
     /// The region's outline on the page, closed.
     pub outline: Vec<[f64; 2]>,
+    /// Whether the map is the hemisphere about an azimuthal centre, so the
+    /// outline is the horizon circle.
+    pub hemisphere: bool,
 }
 
 impl Map {
@@ -152,9 +165,183 @@ impl Map {
             width,
             height: (y1 - y0) * scale,
             outline: Vec::new(),
+            hemisphere: false,
         };
         map.outline = projected.iter().map(|&[x, y]| map.to_page(x, y)).collect();
         map
+    }
+
+    /// The hemisphere about an azimuthal projection's centre, `width` mm
+    /// across. Its region is the whole globe, split at the centre's
+    /// antimeridian, and the horizon bounds what it shows.
+    pub fn hemisphere(projection: Projection, width: f64) -> Self {
+        let lon0 = projection.lon0;
+        let scale = width / (2.0 * HORIZON);
+        let mut map = Self {
+            projection,
+            region: Region {
+                west: lon0 - 180.0,
+                east: lon0 + 180.0,
+                south: -90.0,
+                north: 90.0,
+            },
+            scale,
+            left: -HORIZON,
+            top: HORIZON,
+            origin: [0.0, 0.0],
+            width,
+            height: width,
+            outline: Vec::new(),
+            hemisphere: true,
+        };
+        const STEPS: usize = 720;
+        map.outline = (0..=STEPS)
+            .map(|k| {
+                let t = std::f64::consts::TAU * k as f64 / STEPS as f64;
+                map.to_page(HORIZON * t.cos(), HORIZON * t.sin())
+            })
+            .collect();
+        map
+    }
+
+    /// Whether projected coordinates lie on the shown side of the horizon.
+    fn visible(&self, x: f64, y: f64) -> bool {
+        !self.hemisphere || x.hypot(y) <= HORIZON + 1e-12
+    }
+
+    /// Projected coordinates, with a point beyond the horizon moved in along
+    /// its azimuth onto it. None only for the antipode.
+    fn held(&self, [lon, lat]: [f64; 2]) -> Option<[f64; 2]> {
+        let [x, y] = self.projection.forward(lon, lat)?;
+        let rho = x.hypot(y);
+        Some(if self.hemisphere && rho > HORIZON {
+            [x * HORIZON / rho, y * HORIZON / rho]
+        } else {
+            [x, y]
+        })
+    }
+
+    /// The page lines of a line in longitude and latitude, its longitudes
+    /// taken as given, cut where it passes the horizon.
+    pub fn lines(&self, line: &[[f64; 2]]) -> Vec<Vec<[f64; 2]>> {
+        let seen = |[lon, lat]: [f64; 2]| {
+            let [x, y] = self.projection.forward(lon, lat)?;
+            self.visible(x, y).then(|| self.to_page(x, y))
+        };
+        let mut pieces = Vec::new();
+        let mut open: Option<Vec<[f64; 2]>> = None;
+        for (k, &point) in line.iter().enumerate() {
+            match (seen(point), open.as_mut()) {
+                (Some(at), Some(piece)) => piece.push(at),
+                (Some(at), None) => {
+                    let mut piece = Vec::new();
+                    if k > 0 {
+                        piece.extend(self.horizon_between(point, line[k - 1]));
+                    }
+                    piece.push(at);
+                    open = Some(piece);
+                }
+                (None, Some(piece)) => {
+                    piece.extend(self.horizon_between(line[k - 1], point));
+                    pieces.extend(open.take());
+                }
+                (None, None) => {}
+            }
+        }
+        pieces.extend(open);
+        pieces.retain(|piece| piece.len() > 1);
+        pieces
+    }
+
+    /// The page point where the straight step in longitude and latitude from
+    /// the shown point `from` to the hidden point `to` meets the horizon.
+    fn horizon_between(&self, from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]> {
+        let shown = |[lon, lat]: [f64; 2]| {
+            self.projection
+                .forward(lon, lat)
+                .is_some_and(|[x, y]| self.visible(x, y))
+        };
+        let (mut near, mut far) = (from, to);
+        for _ in 0..48 {
+            let middle = [(near[0] + far[0]) / 2.0, (near[1] + far[1]) / 2.0];
+            if shown(middle) {
+                near = middle;
+            } else {
+                far = middle;
+            }
+        }
+        let [x, y] = self.projection.forward(near[0], near[1])?;
+        Some(self.to_page(x, y))
+    }
+
+    /// Page outlines whose even-odd fill is the inside of a closed ring in
+    /// longitude and latitude: the side its outline bounds on a
+    /// longitude-latitude plane, as Natural Earth draws land.
+    ///
+    /// On a hemisphere the ring's hidden stretches run along the horizon at
+    /// the azimuths they pass, which keeps its winding about every shown
+    /// point. The projection turns inside out about the antipode, so a ring
+    /// around it also gets the horizon, which swaps inside and outside.
+    pub fn area(&self, ring: &[[f64; 2]]) -> Vec<Vec<[f64; 2]>> {
+        if !self.hemisphere {
+            return vec![
+                ring.iter()
+                    .filter_map(|&[lon, lat]| self.page(lon, lat))
+                    .collect(),
+            ];
+        }
+        let mut held: Vec<[f64; 2]> = Vec::with_capacity(ring.len());
+        let mut last: Option<([f64; 2], [f64; 2])> = None;
+        for &point in ring {
+            let Some(at) = self.held(point) else {
+                continue;
+            };
+            match last {
+                Some((before, from)) => self.follow(before, from, point, at, 0, &mut held),
+                None => held.push(at),
+            }
+            last = Some((point, at));
+        }
+        let mut outlines = vec![held.iter().map(|&[x, y]| self.to_page(x, y)).collect()];
+        let antipode = [
+            self.projection.lon0 + 180.0,
+            -self.projection.sin_lat0.asin().to_degrees(),
+        ];
+        let around = [-360.0, 0.0, 360.0]
+            .iter()
+            .any(|turn| clip::contains(ring, [antipode[0] + turn, antipode[1]]));
+        if around {
+            outlines.push(self.outline.clone());
+        }
+        outlines
+    }
+
+    /// Push the held points from `from` to `to`, the held images of `a` and
+    /// `b`, adding points between them until a stretch on the horizon turns
+    /// by at most a degree, so its chord stays on the circle.
+    fn follow(
+        &self,
+        a: [f64; 2],
+        from: [f64; 2],
+        b: [f64; 2],
+        to: [f64; 2],
+        depth: u32,
+        out: &mut Vec<[f64; 2]>,
+    ) {
+        const MAX_TURN: f64 = 0.0175;
+        let on_horizon = |[x, y]: [f64; 2]| x.hypot(y) >= HORIZON - 1e-9;
+        let turn = (from[0] * to[1] - from[1] * to[0])
+            .atan2(from[0] * to[0] + from[1] * to[1])
+            .abs();
+        if depth < 48 && (on_horizon(from) || on_horizon(to)) && turn > MAX_TURN {
+            let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+            if let Some(at) = self.held(middle) {
+                self.follow(a, from, middle, at, depth + 1, out);
+                self.follow(middle, at, b, to, depth + 1, out);
+                return;
+            }
+        }
+        out.push(to);
     }
 
     /// Move the map's top-left corner to `origin` on the page.
@@ -182,17 +369,22 @@ impl Map {
     }
 
     /// Page position of a point inside the region, at whatever multiple of
-    /// 360° of longitude puts it there. None outside the region.
+    /// 360° of longitude puts it there. None outside the region or beyond the
+    /// horizon.
     pub fn place(&self, lon: f64, lat: f64) -> Option<[f64; 2]> {
         let lon = self.into_region(lon, lat)?;
-        self.page(lon, lat)
+        let [x, y] = self.projection.forward(lon, lat)?;
+        self.visible(x, y).then(|| self.to_page(x, y))
     }
 
     /// Longitude and latitude at a page position, with the longitude moved
-    /// into the region. None outside the region.
+    /// into the region. None outside the region or beyond the horizon.
     pub fn unpage(&self, px: f64, py: f64) -> Option<[f64; 2]> {
         let x = (px - self.origin[0]) / self.scale + self.left;
         let y = self.top - (py - self.origin[1]) / self.scale;
+        if !self.visible(x, y) {
+            return None;
+        }
         let [lon, lat] = self.projection.inverse(x, y)?;
         Some([self.into_region(lon, lat)?, lat])
     }
@@ -315,5 +507,59 @@ mod tests {
         assert!(map.place(20.0, 0.0).is_none());
         let corner = map.place(120.0, 61.0).unwrap();
         assert!((corner[0] - 10.0).abs() < 1e-9 && (corner[1] - 5.0).abs() < 1e-9);
+    }
+
+    /// A hemisphere about 0° 0°, 100 mm across, centred on the page at 50 50.
+    fn hemisphere() -> Map {
+        let projection = Projection::new(ProjectionSpec::Azimuthal { lon: 0.0, lat: 0.0 }, PACIFIC);
+        Map::hemisphere(projection, 100.0)
+    }
+
+    fn from_centre([x, y]: [f64; 2]) -> f64 {
+        (x - 50.0).hypot(y - 50.0)
+    }
+
+    #[test]
+    fn a_line_stops_at_the_horizon() {
+        let equator: Vec<[f64; 2]> = (-60..=120).map(|lon| [f64::from(lon), 0.0]).collect();
+        let pieces = hemisphere().lines(&equator);
+        assert_eq!(pieces.len(), 1);
+        let end = *pieces[0].last().unwrap();
+        assert!((from_centre(end) - 50.0).abs() < 1e-6, "{end:?}");
+    }
+
+    #[test]
+    fn a_ring_around_the_antipode_also_gets_the_horizon() {
+        let map = hemisphere();
+        let square = |lon: f64| -> Vec<[f64; 2]> {
+            let corners = [
+                [lon - 10.0, -10.0],
+                [lon + 10.0, -10.0],
+                [lon + 10.0, 10.0],
+                [lon - 10.0, 10.0],
+                [lon - 10.0, -10.0],
+            ];
+            clip::densify(&corners, 0.5)
+        };
+        let near = map.area(&square(0.0));
+        assert_eq!(near.len(), 1);
+        assert!(near[0].iter().all(|&p| from_centre(p) < 50.0));
+        // Hidden behind the globe: its outline runs once round the horizon,
+        // and the horizon added for the antipode cancels it.
+        let far = map.area(&square(180.0));
+        assert_eq!(far.len(), 2);
+        assert!(far[0].iter().all(|&p| (from_centre(p) - 50.0).abs() < 1e-6));
+        let turned: f64 = far[0]
+            .windows(2)
+            .map(|pair| {
+                let [a, b] = [pair[0], pair[1]];
+                let [ax, ay, bx, by] = [a[0] - 50.0, a[1] - 50.0, b[0] - 50.0, b[1] - 50.0];
+                (ax * by - ay * bx).atan2(ax * bx + ay * by)
+            })
+            .sum();
+        assert!(
+            (turned.abs() - std::f64::consts::TAU).abs() < 1e-6,
+            "{turned}"
+        );
     }
 }
