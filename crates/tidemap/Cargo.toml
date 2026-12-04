@@ -1,0 +1,40 @@
+[package]
+name = "tidemap"
+description = "Draw maps of ocean grids, coasts, stations and focal mechanisms as SVG, PNG and PDF"
+readme = "../../README.md"
+keywords = ["map", "tsunami", "svg", "geoscience", "beachball"]
+categories = ["command-line-utilities", "science::geo", "visualization"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/tidemap"
+include = ["/src/", "/data/", "/LICENSE"]
+
+[features]
+default = ["cli", "raster"]
+# The `tidemap` command.
+cli = ["raster", "dep:clap"]
+# PNG and PDF output, through resvg and svg2pdf.
+raster = ["dep:resvg", "dep:svg2pdf"]
+
+[dependencies]
+base64 = "0.23.1"
+clap = { version = "4", features = ["derive"], optional = true }
+flate2.workspace = true
+png = "0.18.1"
+# svg2pdf 0.13 is built on usvg 0.45; resvg stays on the same usvg so one
+# parsed tree feeds both outputs.
+resvg = { version = "0.45", optional = true }
+serde.workspace = true
+serde_json.workspace = true
+svg2pdf = { version = "0.13", optional = true }
+
+[[bin]]
+name = "tidemap"
+required-features = ["cli"]
+
+[[test]]
+name = "cli"
+required-features = ["cli"]

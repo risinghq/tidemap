@@ -1,0 +1,105 @@
+{
+ "projection": {
+  "kind": "mercator"
+ },
+ "region": {
+  "west": 120,
+  "east": 300,
+  "south": -65,
+  "north": 61
+ },
+ "width_mm": 160,
+ "title": "Tsunami travel time",
+ "layers": [
+  {
+   "kind": "grid",
+   "path": "ttt",
+   "ramp": "arrival",
+   "range": [
+    0,
+    24
+   ],
+   "legend": "Arrival time (h)",
+   "opacity": 0.8
+  },
+  {
+   "kind": "coast",
+   "land": "#bdbdbd",
+   "shore": {
+    "width_pt": 0.25,
+    "color": "#4d4d4d"
+   }
+  },
+  {
+   "kind": "contours",
+   "path": "ttt",
+   "interval": 2,
+   "pen": {
+    "width_pt": 0.4,
+    "dash": [
+     2,
+     2
+    ]
+   },
+   "label": {
+    "suffix": "h"
+   }
+  },
+  {
+   "kind": "markers",
+   "shape": "triangle",
+   "size_mm": 2.5,
+   "fill": "#d7191c",
+   "label": {
+    "size_pt": 7,
+    "bold": true
+   },
+   "points": [
+    {
+     "lon": -77.15,
+     "lat": -12.07,
+     "label": "Callao"
+    },
+    {
+     "lon": -157.86,
+     "lat": 21.31,
+     "label": "Honolulu"
+    },
+    {
+     "lon": 139.8,
+     "lat": 35.6,
+     "label": "Tokyo"
+    }
+   ]
+  },
+  {
+   "kind": "beachball",
+   "lon": -77.5,
+   "lat": -12.0,
+   "at": [
+    -95,
+    -25
+   ],
+   "strike": 329,
+   "dip": 14,
+   "rake": 98,
+   "size_mm": 7,
+   "label": "Mw 8.5"
+  },
+  {
+   "kind": "text",
+   "lon": -150,
+   "lat": 0,
+   "text": "PACIFIC OCEAN",
+   "font": {
+    "size_pt": 12,
+    "bold": true
+   }
+  }
+ ],
+ "frame": {
+  "annotate": 20,
+  "tick": 10,
+  "sides": "WSne"
+ }
+}

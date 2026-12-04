@@ -1,0 +1,29 @@
+# Packages the tidemap binary as a wheel, so `pip install tidemap` and
+# `uv tool install tidemap` put it on PATH. The wheel holds no Python code.
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "tidemap"
+description = "Draw maps of ocean grids, coasts, stations and focal mechanisms as SVG, PNG and PDF"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.8"
+keywords = ["map", "tsunami", "svg", "geoscience", "beachball"]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Rust",
+  "Topic :: Scientific/Engineering :: GIS",
+]
+dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/risinghq/tidemap"
+"crates.io" = "https://crates.io/crates/tidemap"
+"Library API" = "https://docs.rs/tidemap"
+
+[tool.maturin]
+bindings = "bin"
+manifest-path = "crates/tidemap/Cargo.toml"

@@ -1,0 +1,11 @@
+[package]
+name = "tidemap-coast"
+description = "Convert Natural Earth GeoJSON into the coast files tidemap embeds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+tidemap = { path = "../../crates/tidemap", default-features = false }

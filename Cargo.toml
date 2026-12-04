@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/tidemap", "tools/coast"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/risinghq/tidemap"
+
+[workspace.dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+flate2 = "1.1.11"
+
+# Smaller, faster release binaries.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
