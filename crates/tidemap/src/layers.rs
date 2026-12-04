@@ -93,19 +93,16 @@ fn contours(svg: &mut Svg, map: &Map, layer: &ContourLayer, base: &Path) -> Resu
         color: layer.pen.color.clone(),
     };
     for (level, page) in &lines {
-        let Some((at, angle)) = midpoint(page) else {
+        let content = contour::label(*level, style);
+        let half = [
+            svg::text_length(&content, &font) / 2.0,
+            font.size_pt * svg::MM_PER_PT / 2.0,
+        ];
+        let on_map = |p: [f64; 2]| map.unpage(p[0], p[1]).is_some();
+        let Some((at, angle)) = label_place(page, half, on_map) else {
             continue;
         };
-        if map.unpage(at[0], at[1]).is_none() {
-            continue;
-        }
-        let element = svg::text(
-            at,
-            &contour::label(*level, style),
-            &font,
-            Anchor::Middle,
-            angle,
-        )?;
+        let element = svg::text(at, &content, &font, Anchor::Middle, angle)?;
         svg.push(&element.replacen(
             "<text ",
             r##"<text stroke="#ffffff" stroke-width="0.6" stroke-linejoin="round" paint-order="stroke" "##,
@@ -115,19 +112,54 @@ fn contours(svg: &mut Svg, map: &Map, layer: &ContourLayer, base: &Path) -> Resu
     Ok(())
 }
 
-/// The middle of a long line by length, the direction of the line there in
-/// degrees counter-clockwise, turned to read left to right.
-fn midpoint(page: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
+/// Places tried on each side of a line's middle, as fractions of its length.
+const LABEL_SLIDE: [f64; 9] = [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4];
+
+/// Where a long line carries its label: the point nearest the line's middle
+/// whose label box, `half` its length and height either way, has every corner
+/// on the map, so the frame never cuts it. With the point comes the direction
+/// of the line there in degrees counter-clockwise, turned to read left to
+/// right.
+fn label_place(
+    page: &[[f64; 2]],
+    half: [f64; 2],
+    on_map: impl Fn([f64; 2]) -> bool,
+) -> Option<([f64; 2], f64)> {
     let step = |k: usize| (page[k + 1][0] - page[k][0]).hypot(page[k + 1][1] - page[k][1]);
     let length: f64 = (0..page.len() - 1).map(step).sum();
     if length < LABELLED_MM {
         return None;
     }
+    let fits = |(at, angle): ([f64; 2], f64)| {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        // Along the text and across it, on a page whose y points down.
+        let along = [cos * half[0], -sin * half[0]];
+        let across = [sin * half[1], cos * half[1]];
+        [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)]
+            .iter()
+            .all(|&(a, b)| {
+                on_map([
+                    at[0] + a * along[0] + b * across[0],
+                    at[1] + a * along[1] + b * across[1],
+                ])
+            })
+    };
+    LABEL_SLIDE
+        .iter()
+        .flat_map(|&slide| [0.5 - slide, 0.5 + slide])
+        .filter_map(|fraction| point_along(page, fraction * length))
+        .find(|&place| fits(place))
+}
+
+/// The point `distance` along a line and the line's direction there, turned
+/// to read left to right.
+fn point_along(page: &[[f64; 2]], distance: f64) -> Option<([f64; 2], f64)> {
+    let step = |k: usize| (page[k + 1][0] - page[k][0]).hypot(page[k + 1][1] - page[k][1]);
     let mut walked = 0.0;
     for k in 0..page.len() - 1 {
         let next = walked + step(k);
-        if next >= length / 2.0 {
-            let t = (length / 2.0 - walked) / step(k).max(f64::MIN_POSITIVE);
+        if next >= distance {
+            let t = (distance - walked) / step(k).max(f64::MIN_POSITIVE);
             let [a, b] = [page[k], page[k + 1]];
             let at = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
             let mut angle = (a[1] - b[1]).atan2(b[0] - a[0]).to_degrees();
@@ -460,7 +492,33 @@ mod tests {
     #[test]
     fn a_long_line_is_labelled_at_its_middle_reading_left_to_right() {
         let leftward = [[40.0, 10.0], [20.0, 10.0], [0.0, 10.0]];
-        assert_eq!(midpoint(&leftward), Some(([20.0, 10.0], 0.0)));
-        assert!(midpoint(&[[0.0, 0.0], [10.0, 0.0]]).is_none());
+        let anywhere = |_: [f64; 2]| true;
+        assert_eq!(
+            label_place(&leftward, [3.0, 1.5], anywhere),
+            Some(([20.0, 10.0], 0.0))
+        );
+        assert!(label_place(&[[0.0, 0.0], [10.0, 0.0]], [3.0, 1.5], anywhere).is_none());
+    }
+
+    #[test]
+    fn a_label_moves_up_its_line_until_the_frame_no_longer_cuts_it() {
+        // A line running down off the bottom of a map whose frame is y = 40;
+        // its middle sits on the frame.
+        let downward = [[10.0, 0.0], [10.0, 80.0]];
+        let above_frame = |p: [f64; 2]| p[1] <= 40.0;
+        let (at, angle) = label_place(&downward, [3.0, 1.5], above_frame).unwrap();
+        assert_eq!(angle, -90.0);
+        assert!(at[1] + 3.0 <= 40.0, "label reaches {}", at[1] + 3.0);
+        assert!(
+            at[1] > 30.0,
+            "label moved further than it needed to: {at:?}"
+        );
+    }
+
+    #[test]
+    fn a_line_with_no_room_for_its_label_carries_none() {
+        let along_frame = [[0.0, 40.0], [60.0, 40.0]];
+        let above_frame = |p: [f64; 2]| p[1] <= 40.0;
+        assert!(label_place(&along_frame, [3.0, 1.5], above_frame).is_none());
     }
 }
