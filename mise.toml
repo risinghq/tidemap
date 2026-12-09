@@ -1,5 +1,6 @@
 [tools]
 rust = { version = "1.100.0", components = "rustfmt,clippy" }
+"github:leostera/cargo-gc" = "0.2"
 
 [tasks.install]
 description = "Fetch the crate dependencies pinned in Cargo.lock"
@@ -13,22 +14,22 @@ run = "cargo fmt"
 description = "Check rustfmt, clippy, the library without PNG and PDF output, and the API docs' links"
 run = [
   "cargo fmt --check",
-  "cargo clippy --locked --workspace --all-targets -- -D warnings",
-  "cargo clippy --locked -p tidemap --lib --no-default-features -- -D warnings",
-  "RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps",
+  "cargo gc clippy --locked --workspace --all-targets -- -D warnings",
+  "cargo gc clippy --locked -p tidemap --lib --no-default-features -- -D warnings",
+  "RUSTDOCFLAGS='-D warnings' cargo gc doc --locked --workspace --no-deps",
 ]
 
 [tasks.test]
 description = "Run the tests"
-run = "cargo test --locked --workspace"
+run = "cargo gc test --locked --workspace"
 
 [tasks.coast]
 description = "Rebuild data/coast-*.bin from Natural Earth GeoJSON in the directory given as the first argument"
 run = """
 set -e
 dir="${1:?usage: mise run coast DIR}"
-cargo run --locked --release -p tidemap-coast -- "$dir/ne_10m_land.geojson" "$dir/ne_10m_admin_0_boundary_lines_land.geojson" crates/tidemap/data/coast-10m.bin
-cargo run --locked --release -p tidemap-coast -- "$dir/ne_50m_land.geojson" "$dir/ne_50m_admin_0_boundary_lines_land.geojson" crates/tidemap/data/coast-50m.bin
+cargo gc run --locked --release -p tidemap-coast -- "$dir/ne_10m_land.geojson" "$dir/ne_10m_admin_0_boundary_lines_land.geojson" crates/tidemap/data/coast-10m.bin
+cargo gc run --locked --release -p tidemap-coast -- "$dir/ne_50m_land.geojson" "$dir/ne_50m_admin_0_boundary_lines_land.geojson" crates/tidemap/data/coast-50m.bin
 """
 
 [tasks.check]
